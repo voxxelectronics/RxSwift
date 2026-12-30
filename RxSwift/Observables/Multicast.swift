@@ -105,7 +105,11 @@ public extension ConnectableObservableType {
      - returns: An observable sequence that stays connected to the source as long as there is at least one subscription to the observable sequence.
      */
     func refCount() -> Observable<Element> {
-        RefCount(source: self)
+        self.refCount(observerCount: 1)
+    }
+
+    func refCount(observerCount: Int) -> Observable<Element> {
+        RefCount(source: self, observerCount: observerCount)
     }
 }
 
@@ -268,8 +272,8 @@ private final class RefCountSink<ConnectableSource: ConnectableObservableType, O
     typealias Parent = RefCount<ConnectableSource>
 
     private let parent: Parent
-
     private var connectionIdSnapshot: Int64 = -1
+    private var didConnect: Bool = false
 
     init(parent: Parent, observer: Observer, cancel: Cancelable) {
         self.parent = parent
@@ -286,13 +290,14 @@ private final class RefCountSink<ConnectableSource: ConnectableObservableType, O
                 return .alreadyDisposed
             }
 
-            if parent.count == 0 {
-                parent.count = 1
+            self.parent.count += 1
+
+            if !self.didConnect && self.parent.count == self.parent.observerCount {
+                self.didConnect = true
                 let disposable = SingleAssignmentDisposable()
                 parent.connectableSubscription = disposable
                 return .connectionToCreate(disposable)
             } else {
-                parent.count += 1
                 return .nothingToDo
             }
         }
@@ -320,6 +325,7 @@ private final class RefCountSink<ConnectableSource: ConnectableObservableType, O
 
                 connectableSubscription.dispose()
                 self.parent.connectableSubscription = nil
+                self.didConnect = false
             } else if self.parent.count > 1 {
                 self.parent.count -= 1
             } else {
@@ -355,11 +361,13 @@ private final class RefCount<ConnectableSource: ConnectableObservableType>: Prod
     fileprivate var count = 0
     fileprivate var connectionId: Int64 = 0
     fileprivate var connectableSubscription = nil as Disposable?
+    fileprivate let observerCount: Int
 
     fileprivate let source: ConnectableSource
 
-    init(source: ConnectableSource) {
+    init(source: ConnectableSource, observerCount: Int) {
         self.source = source
+        self.observerCount = observerCount
     }
 
     override func run<Observer: ObserverType>(_ observer: Observer, cancel: Cancelable) -> (sink: Disposable, subscription: Disposable)
